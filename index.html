@@ -253,7 +253,7 @@ let CODE = localStorage.getItem(APP+'-code') || '';
 let WHO  = localStorage.getItem(APP+'-who') || '';
 let S = {rev:0, students:[], conflicts:[], settings:{}, log:[]};
 const UI = {tab:'roster', fcls:'all', q:'', view:'all', sel:new Set(), cview:'board', outTab:'form', outCls:'A', cf:{}, promCls:1, pending:false, auto:null,
-  crit:{gender:true,noted:true,score:true,dup:true,conflict:true,prev:true,transfer:true,together:true,sped:true}, autoMode:'all'};
+  crit:{gender:true,noted:true,score:true,dup:true,conflict:true,prev:true,transfer:true,together:true,sped:true,stars:true}, autoMode:'all'};
 
 /* ====== 유틸 ====== */
 const $ = s => document.querySelector(s);
@@ -278,7 +278,8 @@ function confPartners(id){ return sepList().filter(c=>c.a===id||c.b===id).map(c=
 function togPartners(id){ return togList().filter(c=>c.a===id||c.b===id).map(c=>c.a===id?c.b:c.a); }
 function prevClassList(){ return [...new Set(active().map(s=>s.cls))].sort((a,b)=>a-b); }
 function dupGroups(){ const m=new Map(); for(const s of active()){ const g=givenName(s.name); if(!m.has(g)) m.set(g,[]); m.get(g).push(s);} return [...m.entries()].filter(([,v])=>v.length>1).sort((a,b)=>ko(a[0],b[0])); }
-function classStats(letter){
+function classStats(letter){ const _st=classStats0(letter); _st.stars=_st.list.reduce((a,x)=>a+(x.star||0),0); return _st; }
+function classStats0(letter){
   const L=active().filter(s=>s.new_cls===letter); const m=L.filter(s=>s.gender==='남').length, f=L.filter(s=>s.gender==='여').length;
   const sc=L.filter(s=>s.score); const avg=sc.length? sc.reduce((a,s)=>a+s.score,0)/sc.length : 0;
   return {list:L,total:L.length,m,f,noted:L.filter(noted).length,tr:L.filter(s=>s.transfer).length,trM:L.filter(s=>s.transfer&&s.gender==='남').length,trF:L.filter(s=>s.transfer&&s.gender==='여').length,avg,star2:L.filter(s=>s.star>=2).length};
@@ -288,7 +289,8 @@ function prevCounts(letter){ const m={}; prevClassList().forEach(p=>m[p]=0); act
 // 같은 이전 반 출신이 그 새 반에 자기 혼자인 학생
 function aloneStudents(letter){ const L=active().filter(s=>s.new_cls===letter); return L.filter(s=>L.filter(o=>o.cls===s.cls).length===1); }
 function problems(){
-  const out={conf:[],dup:[],tog:[],sped:[]};
+  const out={conf:[],dup:[],tog:[],sped:[],trw:[]};
+  { const C=classes(); const sz=Object.fromEntries(C.map(c=>[c,active().filter(s=>s.new_cls===c).length])); const mx=Math.max(...Object.values(sz)); active().filter(s=>s.transfer&&s.new_cls&&sz[s.new_cls]<mx).forEach(s=>out.trw.push({s,cls:s.new_cls,size:sz[s.new_cls],mx})); }
   { const by={}; active().filter(s=>isSped(s)&&s.new_cls).forEach(s=>(by[s.new_cls]=by[s.new_cls]||[]).push(s)); for(const k in by) if(by[k].length>1) out.sped.push({cls:k,list:by[k]}); }
   for(const c of togList()){ const a=byId(c.a), b=byId(c.b); if(a&&b&&!a.deleted&&!b.deleted&&a.new_cls&&b.new_cls&&a.new_cls!==b.new_cls) out.tog.push({a,b,memo:c.memo}); }
   for(const c of sepList()){ const a=byId(c.a), b=byId(c.b); if(a&&b&&!a.deleted&&!b.deleted&&a.new_cls&&a.new_cls===b.new_cls) out.conf.push({a,b,cls:a.new_cls,memo:c.memo}); }
@@ -560,29 +562,33 @@ function setConflict(a,b,on,memo,kind){
 function makeEngine(opts){
   const C=classes(), K=C.length, A=active(), n=A.length;
   const crit=opts.crit||UI.crit;
-  const W={size:60, gender:crit.gender?30:0, noted:crit.noted?22:0, star2:crit.noted?10:0, score:crit.score?18:0, prev:crit.prev?6:0, alone:crit.prev?45:0, trans:crit.transfer?18:0, conflict:crit.conflict?5000:0, dup:crit.dup?900:0, tog:crit.together===false?0:5000, sped:crit.sped===false?0:5000};
+  const W={size:60, gender:crit.gender?30:0, noted:crit.noted?22:0, star2:crit.noted?10:0, star:crit.stars===false?0:40, eff:crit.transfer?80:0, score:crit.score?18:0, prev:crit.prev?6:0, alone:crit.prev?45:0, trans:crit.transfer?18:0, conflict:crit.conflict?5000:0, dup:crit.dup?900:0, tog:crit.together===false?0:5000, sped:crit.sped===false?0:5000};
   const idx=new Map(A.map((s,i)=>[s.id,i]));
   const pcs=prevClassList(); const P=pcs.length; const pIdx=new Map(pcs.map((c,i)=>[c,i]));
   const spd=new Int8Array(n); A.forEach((s,i)=>{ spd[i]=isSped(s)?1:0; });
   const g=new Int8Array(n), sc=new Float64Array(n), nt=new Int8Array(n), s2=new Int8Array(n), tr=new Int8Array(n), pv=new Int8Array(n), gid=new Int32Array(n);
   const gmap=new Map(); const scored=A.filter(s=>s.score); const mean=scored.length?scored.reduce((a,s)=>a+s.score,0)/scored.length:3;
-  A.forEach((s,i)=>{ g[i]=s.gender==='남'?1:s.gender==='여'?2:0; sc[i]=s.score||mean; nt[i]=noted(s)?1:0; s2[i]=s.star>=2?1:0; tr[i]=s.transfer?1:0; pv[i]=pIdx.get(s.cls); const gn=givenName(s.name); if(!gmap.has(gn)) gmap.set(gn,gmap.size); gid[i]=gmap.get(gn); });
+  const sv=new Int8Array(n);
+  A.forEach((s,i)=>{ g[i]=s.gender==='남'?1:s.gender==='여'?2:0; sc[i]=s.score||mean; nt[i]=noted(s)?1:0; s2[i]=s.star>=2?1:0; sv[i]=s.star||0; tr[i]=s.transfer?1:0; pv[i]=pIdx.get(s.cls); const gn=givenName(s.name); if(!gmap.has(gn)) gmap.set(gn,gmap.size); gid[i]=gmap.get(gn); });
   const G=gmap.size;
   const adj=A.map(()=>[]); for(const c of sepList()){ const a=idx.get(c.a), b=idx.get(c.b); if(a!=null&&b!=null){ adj[a].push(b); adj[b].push(a);} }
   const tadj=A.map(()=>[]); for(const c of togList()){ const a=idx.get(c.a), b=idx.get(c.b); if(a!=null&&b!=null){ tadj[a].push(b); tadj[b].push(a);} }
   const cls=new Int8Array(n).fill(-1); A.forEach((s,i)=>{ const k=C.indexOf(s.new_cls); if(k>=0) cls[i]=k; });
   // 목표값
-  let M=0,F=0,N=0,ST=0,T=0; const pCount=new Float64Array(P);
-  for(let i=0;i<n;i++){ if(g[i]===1)M++; else if(g[i]===2)F++; N+=nt[i]; ST+=s2[i]; T+=tr[i]; pCount[pv[i]]++; }
-  const tg={size:n/K, m:M/K, f:F/K, nt:N/K, s2:ST/K, tr:T/K};
+  let M=0,F=0,N=0,ST=0,SV=0,T=0; const pCount=new Float64Array(P);
+  for(let i=0;i<n;i++){ if(g[i]===1)M++; else if(g[i]===2)F++; N+=nt[i]; ST+=s2[i]; SV+=sv[i]; T+=tr[i]; pCount[pv[i]]++; }
+  const tg={size:n/K, m:M/K, f:F/K, nt:N/K, s2:ST/K, sv:SV/K, tr:T/K, eff:(n-T)/K};
   // 집계
-  const size=new Float64Array(K), mm=new Float64Array(K), ff=new Float64Array(K), nn=new Float64Array(K), ss2=new Float64Array(K), tt=new Float64Array(K), sum=new Float64Array(K);
+  const ssv=new Float64Array(K), size=new Float64Array(K), mm=new Float64Array(K), ff=new Float64Array(K), nn=new Float64Array(K), ss2=new Float64Array(K), tt=new Float64Array(K), sum=new Float64Array(K);
   const pc=new Float64Array(K*P), gc=new Int32Array(K*G);
-  function add(i,k,d){ spc[k]+=d*spd[i]; size[k]+=d; if(g[i]===1)mm[k]+=d; else if(g[i]===2)ff[k]+=d; nn[k]+=d*nt[i]; ss2[k]+=d*s2[i]; tt[k]+=d*tr[i]; sum[k]+=d*sc[i]; pc[k*P+pv[i]]+=d; gc[k*G+gid[i]]+=d; }
+  function add(i,k,d){ spc[k]+=d*spd[i]; size[k]+=d; if(g[i]===1)mm[k]+=d; else if(g[i]===2)ff[k]+=d; nn[k]+=d*nt[i]; ss2[k]+=d*s2[i]; ssv[k]+=d*sv[i]; tt[k]+=d*tr[i]; sum[k]+=d*sc[i]; pc[k*P+pv[i]]+=d; gc[k*G+gid[i]]+=d; }
   const spc=new Float64Array(K);
   for(let i=0;i<n;i++) if(cls[i]>=0) add(i,cls[i],1);
   function cc(k){ // 반 하나의 비용
     let c=W.size*(size[k]-tg.size)**2 + W.gender*((mm[k]-tg.m)**2+(ff[k]-tg.f)**2) + W.noted*(nn[k]-tg.nt)**2 + W.star2*(ss2[k]-tg.s2)**2 + W.trans*(tt[k]-tg.tr)**2;
+    // 전학 예정 학생이 빠진 뒤 인원도 고르게 → 전학 예정 학생은 인원이 많은 반으로
+    if(W.eff && T>0) c+=W.eff*((size[k]-tt[k])-tg.eff)**2;
+    if(W.star) c+=W.star*(ssv[k]-tg.sv)**2;
     if(W.sped && spc[k]>1) c+=W.sped*spc[k]*(spc[k]-1)/2;
     if(size[k]>0) c+= W.score*((sum[k]-size[k]*mean)**2)/size[k];
     if(W.prev) for(let p=0;p<P;p++){ const v=pc[k*P+p]; c+=W.prev*(v-pCount[p]/K)**2; if(v===1) c+=W.alone; }
@@ -650,24 +656,25 @@ function runAuto(){
   return {assign, cost:bestCost};
 }
 function previewStats(assign){
-  const C=classes(); const A=active(); const rows=C.map(c=>{ const L=A.filter(s=>assign[s.id]===c); const sc=L.filter(s=>s.score); return {c,total:L.length,m:L.filter(s=>s.gender==='남').length,f:L.filter(s=>s.gender==='여').length,noted:L.filter(noted).length,tr:L.filter(s=>s.transfer).length,avg:sc.length?sc.reduce((a,s)=>a+s.score,0)/sc.length:0,prev:prevClassList().map(p=>L.filter(s=>s.cls===p).length)}; });
+  const C=classes(); const A=active(); const rows=C.map(c=>{ const L=A.filter(s=>assign[s.id]===c); const sc=L.filter(s=>s.score); return {c,total:L.length,m:L.filter(s=>s.gender==='남').length,f:L.filter(s=>s.gender==='여').length,noted:L.filter(noted).length,stars:L.reduce((a,s)=>a+(s.star||0),0),tr:L.filter(s=>s.transfer).length,avg:sc.length?sc.reduce((a,s)=>a+s.score,0)/sc.length:0,prev:prevClassList().map(p=>L.filter(s=>s.cls===p).length)}; });
   let sped=0; { const by={}; active().filter(s=>isSped(s)&&assign[s.id]).forEach(s=>{ by[assign[s.id]]=(by[assign[s.id]]||0)+1; }); for(const k in by) if(by[k]>1) sped++; }
   let tog=0; for(const c of togList()){ const a=byId(c.a),b=byId(c.b); if(a&&b&&!a.deleted&&!b.deleted&&assign[a.id]&&assign[b.id]&&assign[a.id]!==assign[b.id]) tog++; }
   let conf=0; for(const c of sepList()){ const a=byId(c.a),b=byId(c.b); if(a&&b&&!a.deleted&&!b.deleted&&assign[a.id]&&assign[a.id]===assign[b.id]) conf++; }
   let dup=0; for(const [,l] of dupGroups()){ const by={}; l.forEach(s=>{const k=assign[s.id]; if(k) by[k]=(by[k]||0)+1;}); for(const k in by) if(by[k]>1) dup++; }
-  return {rows,conf,dup,tog,sped};
+  const mx=Math.max(...rows.map(r=>r.total)); const trw=rows.filter(r=>r.tr>0&&r.total<mx).reduce((a,r)=>a+r.tr,0);
+  return {rows,conf,dup,tog,sped,trw};
 }
 function statsTable(st){
   const pcs=prevClassList();
-  return `<table class="res-tbl"><thead><tr><th>${cfg().grade}학년 반</th><th>인원</th><th>남</th><th>여</th><th>비고 학생</th><th>전학예정</th><th>평가 평균</th>${pcs.map(p=>`<th>${cfg().prevGrade}-${p}에서</th>`).join('')}</tr></thead>
-  <tbody>${st.rows.map(r=>`<tr><td><b>${r.c}반</b></td><td><b>${r.total}</b></td><td class="boy">${r.m}</td><td class="girl">${r.f}</td><td>${r.noted}</td><td>${r.tr}</td><td>${r.avg?r.avg.toFixed(2):'-'}</td>${r.prev.map(v=>`<td style="${v===1?'background:var(--warnSoft);color:#7a4306;font-weight:800':v===0?'color:#c3c8d1':'color:var(--sub)'}" ${v===1?'title="이 반 출신이 혼자예요"':''}>${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  return `<table class="res-tbl"><thead><tr><th>${cfg().grade}학년 반</th><th>인원</th><th>남</th><th>여</th><th>비고 학생</th><th>★ 합계</th><th>전학예정</th><th>평가 평균</th>${pcs.map(p=>`<th>${cfg().prevGrade}-${p}에서</th>`).join('')}</tr></thead>
+  <tbody>${st.rows.map(r=>`<tr><td><b>${r.c}반</b></td><td><b>${r.total}</b></td><td class="boy">${r.m}</td><td class="girl">${r.f}</td><td>${r.noted}</td><td>${r.stars}</td><td>${r.tr}</td><td>${r.avg?r.avg.toFixed(2):'-'}</td>${r.prev.map(v=>`<td style="${v===1?'background:var(--warnSoft);color:#7a4306;font-weight:800':v===0?'color:#c3c8d1':'color:var(--sub)'}" ${v===1?'title="이 반 출신이 혼자예요"':''}>${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
 /* ---- ③ 자동 배정 ---- */
 function autoHTML(){
   const A=active(); const noG=A.filter(s=>!s.gender).length, noS=A.filter(s=>!s.score).length; const locked=A.filter(s=>s.locked&&s.new_cls).length;
   const assigned=A.filter(s=>s.new_cls).length;
-  const crit=[['gender','남녀 비율','반마다 남학생·여학생 수를 비슷하게'],['noted','비고(특이사항) 학생 수','★·특이사항이 있는 학생을 고르게, ★★는 더 신경 써서'],['score','종합 평가 평균','반별 평가 평균 점수를 비슷하게'],['dup','같은 이름(성 제외) 나누기','김수진·박수진처럼 이름이 같은 학생은 다른 반으로'],['conflict','분리 학생 나누기','② 분리 학생에 지정된 짝은 반드시 다른 반으로'],['sped','특수교육대상 나누기','특이사항에 \'특수교육대상\'이 있는 학생은 반드시 서로 다른 반으로'],['together','같은 반 묶음 (쌍둥이 등)','② 에서 묶은 학생은 반드시 같은 반으로'],['transfer','전학 예정 학생','전학 예정 학생이 한 반에 몰리지 않게'],['prev',`${cfg().prevGrade}학년 반 고르게 섞기`,'같은 반 친구들이 한 반에 몰리지 않게, 혼자만 가는 학생은 없게']];
+  const crit=[['gender','남녀 비율','반마다 남학생·여학생 수를 비슷하게'],['noted','비고(특이사항) 학생 수','★·특이사항이 있는 학생 수를 고르게'],['stars','별표(★) 합계','반마다 ★ 개수의 합을 비슷하게 (★★ 1명 ≈ ★ 2명)'],['score','종합 평가 평균','반별 평가 평균 점수를 비슷하게'],['dup','같은 이름(성 제외) 나누기','김수진·박수진처럼 이름이 같은 학생은 다른 반으로'],['conflict','분리 학생 나누기','② 분리 학생에 지정된 짝은 반드시 다른 반으로'],['sped','특수교육대상 나누기','특이사항에 \'특수교육대상\'이 있는 학생은 반드시 서로 다른 반으로'],['together','같은 반 묶음 (쌍둥이 등)','② 에서 묶은 학생은 반드시 같은 반으로'],['transfer','전학 예정 학생','전학 예정 학생은 인원이 가장 많은 반에 (전학 간 뒤 인원이 맞도록), 한 반에 몰리지 않게'],['prev',`${cfg().prevGrade}학년 반 고르게 섞기`,'같은 반 친구들이 한 반에 몰리지 않게, 혼자만 가는 학생은 없게']];
   const r=UI.auto;
   return `<div class="card">
     <h2>자동 배정</h2>
@@ -690,8 +697,8 @@ function autoHTML(){
     </div>
   </div>
   ${r?`<div class="card">
-    <h2>미리 보기 ${r.st.conf||r.st.dup||r.st.tog||r.st.sped?'':'<span style="color:var(--ok);font-size:14px">✓ 분리·묶음·특수교육대상·동명 규칙 모두 지킴</span>'}</h2>
-    <p class="help">분리 위반 <b style="color:${r.st.conf?'var(--bad)':'var(--ok)'}">${r.st.conf}건</b> · 특수교육대상 같은 반 <b style="color:${r.st.sped?'var(--bad)':'var(--ok)'}">${r.st.sped}건</b> · 묶음 위반 <b style="color:${r.st.tog?'var(--bad)':'var(--ok)'}">${r.st.tog}건</b> · 같은 반 동명 <b style="color:${r.st.dup?'var(--bad)':'var(--ok)'}">${r.st.dup}건</b> · 바뀌는 학생 <b>${r.changed}명</b></p>
+    <h2>미리 보기 ${r.st.conf||r.st.dup||r.st.tog||r.st.sped||r.st.trw?'':'<span style="color:var(--ok);font-size:14px">✓ 분리·묶음·특수교육대상·동명 규칙 모두 지킴</span>'}</h2>
+    <p class="help">분리 위반 <b style="color:${r.st.conf?'var(--bad)':'var(--ok)'}">${r.st.conf}건</b> · 전학 예정 위치 <b style="color:${r.st.trw?'var(--bad)':'var(--ok)'}">${r.st.trw?r.st.trw+'명 확인 필요':'정상'}</b> · 특수교육대상 같은 반 <b style="color:${r.st.sped?'var(--bad)':'var(--ok)'}">${r.st.sped}건</b> · 묶음 위반 <b style="color:${r.st.tog?'var(--bad)':'var(--ok)'}">${r.st.tog}건</b> · 같은 반 동명 <b style="color:${r.st.dup?'var(--bad)':'var(--ok)'}">${r.st.dup}건</b> · 바뀌는 학생 <b>${r.changed}명</b></p>
     ${statsTable(r.st)}
     <div class="toolbar" style="margin-top:14px"><button class="btn pri big" id="applyAuto">이 결과 적용하기</button><button class="btn big" id="runAuto2">다시 돌리기</button><button class="btn" id="cancelAuto">취소</button></div>
   </div>`:`<div class="card"><h3>현재 배정 현황</h3>${statsTable(previewStats(Object.fromEntries(active().map(s=>[s.id,s.new_cls]))))}</div>`}`;
@@ -699,7 +706,7 @@ function autoHTML(){
 
 /* ---- ④ 반별 ---- */
 function swapSuggestions(id, limit){
-  const E=makeEngine({crit:{gender:true,noted:true,score:true,dup:true,conflict:true,prev:false,transfer:true,together:true,sped:true}});
+  const E=makeEngine({crit:{gender:true,noted:true,score:true,dup:true,conflict:true,prev:false,transfer:true,together:true,sped:true,stars:true}});
   const i=E.idx.get(id); if(i==null) return [];
   const ci=E.cls[i]; const out=[];
   E.A.forEach((t,j)=>{
@@ -723,6 +730,7 @@ function classHTML(){
   const unas=sortForClass(active().filter(s=>!s.new_cls));
   const issues=[
     ...P.conf.map(x=>`<div class="issue bad"><b>⚠ 분리 위반</b> ${x.cls}반에 <b>${esc(x.a.name)}</b> ↔ <b>${esc(x.b.name)}</b>${x.memo?' ('+esc(x.memo)+')':''} <button class="btn sm" data-swapfor="${x.a.id}">${esc(x.a.name)} 교환</button><button class="btn sm" data-swapfor="${x.b.id}">${esc(x.b.name)} 교환</button></div>`),
+    ...P.trw.map(x=>`<div class="issue warn"><b>전학 예정 학생 위치</b> <b>${esc(x.s.name)}</b>이(가) ${x.cls}반(${x.size}명)에 있어요. 인원이 가장 많은 반(${x.mx}명)에 있어야 전학 간 뒤 인원이 맞아요. <button class="btn sm" data-swapfor="${x.s.id}">${esc(x.s.name)} 교환</button></div>`),
     ...P.sped.map(x=>`<div class="issue bad"><b>⚠ 특수교육대상 학생이 같은 반</b> ${x.cls}반에 ${x.list.map(s=>'<b>'+esc(s.name)+'</b>').join(', ')} ${x.list.map(s=>`<button class="btn sm" data-swapfor="${s.id}">${esc(s.name)} 교환</button>`).join('')}</div>`),
     ...P.tog.map(x=>`<div class="issue bad"><b>⚠ 묶음 위반</b> <b>${esc(x.a.name)}</b>(${x.a.new_cls}반) + <b>${esc(x.b.name)}</b>(${x.b.new_cls}반)은 같은 반이어야 해요 <button class="btn sm" data-joinb="${x.b.id}" data-to="${x.a.new_cls}">${esc(x.b.name)} → ${x.a.new_cls}반</button><button class="btn sm" data-joinb="${x.a.id}" data-to="${x.b.new_cls}">${esc(x.a.name)} → ${x.b.new_cls}반</button></div>`),
     ...P.dup.map(x=>`<div class="issue warn"><b>같은 이름 '${esc(x.g)}'</b> ${x.cls}반에 ${x.list.map(s=>'<b>'+esc(s.name)+'</b>').join(', ')} ${x.list.map(s=>`<button class="btn sm" data-swapfor="${s.id}">${esc(s.name)} 교환</button>`).join('')}</div>`)
@@ -736,7 +744,7 @@ function classHTML(){
   const col=(letter,list,title)=>{ const st=letter?classStats(letter):null; const L=letter?sortForClass(list):list;
     const tg=letter?tagCounts(st.list):[];
     return `<div class="col" data-col="${letter||''}"><div class="col-h ${letter?'click':''}" ${letter?`data-detail="${letter}" title="눌러서 특이사항까지 자세히 보기"`:''}>${letter?'<span class="more">상세 ›</span>':''}<div class="t">${title}</div>
-      ${st?`<div class="m"><span><b>${st.total}</b>명</span><span class="boy">남 <b class="boy">${st.m}</b></span><span class="girl">여 <b class="girl">${st.f}</b></span><span>비고 <b>${st.noted}</b></span>${st.tr?`<span>전학 <b>${st.tr}</b></span>`:''}<span>평균 <b>${st.avg?st.avg.toFixed(1):'-'}</b></span>${aloneStudents(letter).length?`<span style="color:#b45309" title="같은 반 출신 친구 없이 혼자 온 학생">혼자 <b style="color:#b45309">${aloneStudents(letter).length}</b></span>`:''}</div>`:`<div class="m"><span><b>${L.length}</b>명</span></div>`}${tg.length?`<div class="tags">${tg.slice(0,6).map(([k,v])=>`<span class="tg">${esc(k)} ${v}</span>`).join('')}</div>`:''}</div>
+      ${st?`<div class="m"><span><b>${st.total}</b>명</span><span class="boy">남 <b class="boy">${st.m}</b></span><span class="girl">여 <b class="girl">${st.f}</b></span><span>비고 <b>${st.noted}</b></span><span>★ <b>${st.stars}</b></span>${st.tr?`<span>전학 <b>${st.tr}</b></span>`:''}<span>평균 <b>${st.avg?st.avg.toFixed(1):'-'}</b></span>${aloneStudents(letter).length?`<span style="color:#b45309" title="같은 반 출신 친구 없이 혼자 온 학생">혼자 <b style="color:#b45309">${aloneStudents(letter).length}</b></span>`:''}</div>`:`<div class="m"><span><b>${L.length}</b>명</span></div>`}${tg.length?`<div class="tags">${tg.slice(0,6).map(([k,v])=>`<span class="tg">${esc(k)} ${v}</span>`).join('')}</div>`:''}</div>
       <div class="col-b">${L.map((s,k)=>stChip(s,letter?k+1:'',dupIds,confSet)).join('')}</div></div>`; };
   return head+`<div class="issues">${issues.join('')}</div><div class="board">${unas.length?col('',unas,'미배정'):''}${C.map(c=>col(c,classStats(c).list,`${cfg().grade}학년 ${c}반`)).join('')}</div>`;
 }
@@ -768,7 +776,7 @@ function detailPanelHTML(c){
   return `<div class="pbg" data-pclose="1"></div><div class="pnl">
     <div class="ph"><button class="btn" data-detail="${C[(k-1+C.length)%C.length]}" title="이전 반">‹</button><h2>${cfg().grade}학년 ${c}반 상세</h2><button class="btn" data-detail="${C[(k+1)%C.length]}" title="다음 반">›</button><div class="spacer"></div><button class="btn" data-pclose="1">닫기 ✕</button></div>
     <div class="pb">
-      <div class="sumrow"><span class="sum">합계<b>${st.total}</b></span><span class="sum boy">남<b>${st.m}</b></span><span class="sum girl">여<b>${st.f}</b></span><span class="sum">비고 학생<b>${st.noted}</b></span><span class="sum">★★<b>${st.star2}</b></span><span class="sum">전학 예정<b>${st.tr}</b></span><span class="sum">평가 평균<b>${st.avg?st.avg.toFixed(2):'-'}</b></span></div>
+      <div class="sumrow"><span class="sum">합계<b>${st.total}</b></span><span class="sum boy">남<b>${st.m}</b></span><span class="sum girl">여<b>${st.f}</b></span><span class="sum">비고 학생<b>${st.noted}</b></span><span class="sum">★ 합계<b>${st.stars}</b></span><span class="sum">★★<b>${st.star2}</b></span><span class="sum">전학 예정<b>${st.tr}</b></span><span class="sum">평가 평균<b>${st.avg?st.avg.toFixed(2):'-'}</b></span></div>
       <div class="card" style="padding:12px 14px"><h3>${cfg().prevGrade}학년 어느 반에서 왔나</h3>
         <div class="sumrow" style="margin:0">${prevClassList().map(p=>{ const v=prevCounts(c)[p]||0; return `<span class="sum" style="${v===1?'background:var(--warnSoft);border-color:#f3c77a':v===0?'color:#b8bec9':''}">${p}반<b>${v}</b></span>`; }).join('')}</div>
         ${aloneStudents(c).length?`<p class="help" style="margin:8px 0 0;color:#7a4306">혼자 온 학생: ${aloneStudents(c).map(s=>`<b>${esc(s.name)}</b>(${s.cls}반)`).join(', ')}</p>`:''}
